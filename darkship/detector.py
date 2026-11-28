@@ -23,6 +23,9 @@ class CFARParams:
     min_pixels: int = 4      # minimum object size (pixels)
     min_length_m: float = 25.0  # shorter objects are dropped (boats, noise)
     max_length_m: float = 360.0  # longer is unlikely to be a ship (Black Sea traffic)
+    clutter_ring_m: float = 400.0   # sea ring around a detection used for the clutter test
+    max_edge_ratio: float = 1.8     # ring brightness p80/p20 above this = coastline, pier or data edge
+    max_bright_ratio: float = 20.0  # ring median this many times above open sea = unmasked land
 
     def threshold(self) -> float:
         """How many times brighter than the background mean a pixel must be."""
@@ -68,6 +71,25 @@ def cfar_mask(img: np.ndarray, p: CFARParams, land_mask: np.ndarray | None = Non
     return mask
 
 
+def is_clutter(smooth: np.ndarray, r0: float, c0: float, length_px: float, px: float, sea_ref: float,
+               p: CFARParams) -> bool:
+    """A ship sits in open water: the ring of sea around it is even and dark. A bright object on a
+    coastline, pier or image edge has a ring that is half bright, half dark; one on unmasked land has a
+    ring far brighter than the open sea."""
+    r_in = max(4.0, length_px / 2 + 3)
+    r_out = r_in + p.clutter_ring_m / px
+    R = int(r_out) + 1
+    a0, b0 = max(0, int(round(r0)) - R), max(0, int(round(c0)) - R)
+    sl = smooth[a0:int(round(r0)) + R + 1, b0:int(round(c0)) + R + 1]
+    yy, xx = np.mgrid[a0 - r0:a0 - r0 + sl.shape[0], b0 - c0:b0 - c0 + sl.shape[1]]
+    rr = np.hypot(yy, xx)
+    ring = sl[(rr >= r_in) & (rr <= r_out)]
+    if ring.size < 20:
+        return True
+    p20, p50, p80 = np.percentile(ring, [20, 50, 80])
+    return p80 / max(p20, 1e-12) > p.max_edge_ratio or p50 / sea_ref > p.max_bright_ratio
+
+
 def detect_ships(img: np.ndarray, transform, p: CFARParams | None = None,
                  land_mask: np.ndarray | None = None) -> list[Detection]:
     """Find ships on the image: position, length and hull axis."""
@@ -80,6 +102,9 @@ def detect_ships(img: np.ndarray, transform, p: CFARParams | None = None,
         return []
 
     px = transform.pixel_size_m()
+    smooth = ndimage.uniform_filter(img.astype(np.float32), 7)
+    sea = smooth[~land_mask] if land_mask is not None and (~land_mask).any() else smooth.ravel()
+    sea_ref = float(np.median(sea)) or 1e-12
     out: list[Detection] = []
     for idx, sl in enumerate(ndimage.find_objects(labels), start=1):
         if sl is None:
@@ -109,6 +134,8 @@ def detect_ships(img: np.ndarray, transform, p: CFARParams | None = None,
             heading = 0.0
 
         if length < p.min_length_m or length > p.max_length_m:
+            continue
+        if is_clutter(smooth, r0, c0, length / px, px, sea_ref, p):
             continue
         lat, lon = transform.to_latlon(r0, c0)
         out.append(Detection(row=r0, col=c0, lat=lat, lon=lon, length_m=float(length),

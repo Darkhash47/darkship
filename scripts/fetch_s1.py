@@ -202,7 +202,35 @@ def tile_covered(p: dict, t: BBox) -> bool:
         return True
     if any(_in_ring(x, y, r) for x, y in pts for r in rings):
         return True
-    return any(t.contains(v[1], v[0]) for r in rings for v in r)
+    if any(t.contains(v[1], v[0]) for r in rings for v in r):
+        return True
+    # a swath edge may cross the tile without a corner or vertex inside it
+    box = [(t.lon_min, t.lat_min), (t.lon_max, t.lat_min), (t.lon_max, t.lat_max), (t.lon_min, t.lat_max), (t.lon_min, t.lat_min)]
+
+    def cross(a, b, c, d):
+        def o(p, q, r):
+            return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        return o(a, b, c) * o(a, b, d) < 0 and o(c, d, a) * o(c, d, b) < 0
+    return any(cross(r[k][:2], r[k + 1][:2], box[m], box[m + 1])
+               for r in rings for k in range(len(r) - 1) for m in range(4))
+
+
+def sea_coverage(p: dict, bbox: BBox, n: int = 24) -> float:
+    """Share of the area's sea (sampled on an n×n grid) that lies inside this pass's swath."""
+    rings = [r for f in p["slices"] for r in _rings(f.get("geometry"))]
+    if not rings:
+        return 1.0
+    use_land = landmask.covers((bbox.lat_min + bbox.lat_max) / 2, (bbox.lon_min + bbox.lon_max) / 2)
+    sea = inside = 0
+    for i in range(n):
+        for j in range(n):
+            lon = bbox.lon_min + (i + 0.5) * (bbox.lon_max - bbox.lon_min) / n
+            lat = bbox.lat_min + (j + 0.5) * (bbox.lat_max - bbox.lat_min) / n
+            if use_land and landmask.is_land(lat, lon):
+                continue
+            sea += 1
+            inside += any(_in_ring(lon, lat, r) for r in rings)
+    return inside / sea if sea else 0.0
 
 
 def make_tiles(bbox: BBox, res_m: float) -> list[BBox]:
@@ -223,10 +251,11 @@ def mostly_land(t: BBox) -> bool:
     return landmask.rasterize(tf, (60, 60)).mean() > 0.97
 
 
-def print_passes(passes: list[dict]):
+def print_passes(passes: list[dict], bbox: BBox):
     for i, p in enumerate(passes[:15]):
-        dur = (p["end"] - p["start"]).total_seconds()
-        print(f"[{i}] {p['start']:%Y-%m-%d %H:%M} UTC   {len(p['slices'])} slice(s), {dur:.0f} s")
+        cov = sea_coverage(p, bbox)
+        p["coverage"] = cov
+        print(f"[{i}] {p['start']:%Y-%m-%d %H:%M} UTC   covers {cov * 100:3.0f}% of the area's sea")
 
 
 def _where(p: dict) -> str:
@@ -270,7 +299,7 @@ def main():
     ap.add_argument("--days", type=int, default=12, help="search window, days back (default 12)")
     ap.add_argument("--ais", help="AIS CSV covering the image time (optional)")
     ap.add_argument("--res", type=float, default=20.0, help="target pixel size, m (default 20)")
-    ap.add_argument("--index", type=int, default=0, help="which pass from the list to take (0 = latest)")
+    ap.add_argument("--index", type=int, default=None, help="which pass from the list (default: latest with good coverage)")
     ap.add_argument("--list", action="store_true", help="only list available passes")
     ap.add_argument("--next", action="store_true", help="show expected next passes over the area")
     ap.add_argument("--max-tiles", type=int, default=30, help="refuse larger jobs unless raised (default 30)")
@@ -293,9 +322,13 @@ def main():
         return
     if not passes:
         sys.exit("No Sentinel-1 images over this area in the search window. Try a larger --days.")
-    print_passes(passes)
+    print_passes(passes, bbox)
     if a.list:
         return
+    if a.index is None:
+        good = [i for i, q in enumerate(passes[:15]) if q.get("coverage", 1) >= 0.5]
+        a.index = good[0] if good else 0
+        print(f"Using [{a.index}] — the latest pass covering at least half of the area (choose another with --index).")
     p = passes[a.index]
 
     tiles = make_tiles(bbox, a.res)

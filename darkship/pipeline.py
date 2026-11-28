@@ -61,6 +61,19 @@ def _preview(img: np.ndarray, land_mask: np.ndarray | None = None, max_px: int =
     return np.dstack([grey, grey, grey, alpha])
 
 
+COVERAGE_WINDOW_H = 2
+
+
+def ais_coverage(tracks: dict[str, Track], footprint, when) -> int:
+    """How many vessels reported AIS inside the image footprint within ±COVERAGE_WINDOW_H of the image time."""
+    win = COVERAGE_WINDOW_H * 3600
+    n = 0
+    for tr in tracks.values():
+        if any(abs((pt.t - when).total_seconds()) <= win and footprint.contains(pt.lat, pt.lon) for pt in tr.points):
+            n += 1
+    return n
+
+
 def process_scene(img: np.ndarray, transform, meta: SceneMeta, tracks: dict[str, Track],
                   con, data_dir: str | Path, params: PipelineParams | None = None,
                   land_mask: np.ndarray | None = None, is_water=None) -> dict:
@@ -73,10 +86,16 @@ def process_scene(img: np.ndarray, transform, meta: SceneMeta, tracks: dict[str,
     footprint = transform.bbox()
     mres = match(detections, tracks, meta.acquired_at, footprint, params.match, is_water)
 
-    if not tracks:
-        # No AIS loaded: ships are detected but cannot be classified as dark.
+    coverage = ais_coverage(tracks, footprint, meta.acquired_at)
+    if coverage == 0:
+        # No AIS loaded, or no receiver saw this area around the image time: a ship without AIS here
+        # proves nothing, so ships are only "detected", never "dark".
         for md in mres.detections:
             md.status = "detected"
+        mres.spoof.clear()
+        if tracks:
+            print(f"  note: no AIS positions inside this image ±{COVERAGE_WINDOW_H} h — AIS coverage is missing here, "
+                  "ships are marked as detected, not dark")
     matched = {md.mmsi for md in mres.detections if md.mmsi}
     spoof_mmsi = {s.mmsi for s in mres.spoof}
     acquired = meta.acquired_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
