@@ -100,6 +100,9 @@ async function loadScenes() {
     if (!groups[k]) { groups[k] = { key: k, ids: [], name: s.name.replace(/ · \d+\/\d+$/, "") }; order.push(k); }
     groups[k].ids.push(s.id);
   }
+  // Real satellite passes first (newest first), the synthetic demo last.
+  const isDemo = (k) => k.startsWith("DEMO");
+  order.sort((a, b) => isDemo(a) - isDemo(b) || (b > a ? 1 : -1));
   const sel = $("scene");
   sel.innerHTML = order.map((k) => {
     const g = groups[k];
@@ -169,7 +172,7 @@ function renderMap() {
   }
   L.marker([latMax, lonMin], {
     interactive: false, icon: L.divIcon({ className: "footprint-label", iconSize: null, iconAnchor: [0, 30],
-      html: `<div>${t("footprint")} · ${esc(fmtTime(scene.acquired_at))}</div>` }),
+      html: `<div>${scene.id.startsWith("DEMO") ? t("sim_label") : t("footprint") + " · " + esc(fmtTime(scene.acquired_at))}</div>` }),
   }).addTo(layer);
 
   const byId = Object.fromEntries(scene.detections.map((d) => [d.id, d]));
@@ -249,7 +252,8 @@ function renderList() {
     : filter === "matched" ? ok.map(detHtml)
     : filter === "spoof" ? scene.spoof.map(spoofHtml)
     : [...dark.map(detHtml), ...scene.spoof.map(spoofHtml), ...ok.map(detHtml), ...det.map(detHtml)];
-  const note = scene.noAis ? `<div class="banner">${t("no_ais_note")}</div>` : "";
+  const note = (scene.id.startsWith("DEMO") ? `<div class="banner warn">${t("demo_note")}</div>` : "") +
+    (scene.noAis ? `<div class="banner">${t("no_ais_note")}</div>` : "");
   $("list").innerHTML = note + (parts.length ? parts.join("") : `<div class="empty">${t("empty")}</div>`);
   for (const el of $("list").querySelectorAll(".item")) {
     el.onclick = () => (el.dataset.kind === "spoof" ? openSpoof : openDetection)(el.dataset.id);
