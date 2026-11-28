@@ -1,0 +1,37 @@
+name: Record AIS
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long to record, minutes (max 340)"
+        default: "210"
+      bbox:
+        description: "Area: lon_min lat_min lon_max lat_max"
+        default: "27.3 40.9 42.0 47.3"
+  schedule:
+    # 01:30 UTC = 03:30 Kyiv on 29 and 30 Nov; 210 min covers the morning Sentinel-1 passes (~03:40–04:10 UTC)
+    - cron: "30 1 29,30 11 *"
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install websockets
+      - name: Record AIS
+        env:
+          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
+          MINUTES: ${{ inputs.minutes || '210' }}
+          BBOX: ${{ inputs.bbox || '27.3 40.9 42.0 47.3' }}
+        run: python record_ais.py --bbox $BBOX --minutes $MINUTES --out ais_live.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ais-live
+          path: ais_live.csv
+          retention-days: 7
