@@ -14,6 +14,17 @@ FONT_DIR = Path(__file__).parent / "fonts"
 TEXT = {
     "en": {
         "title": "DarkShip Detector — evidence card",
+        "doc": "Evidence card", "facts": "Detection", "identity": "AIS identity",
+        "name": "Name", "reg_len": "Registry length", "imo": "IMO", "flag": "Flag", "offset": "AIS ↔ radar offset",
+        "sim_banner": "SIMULATION — synthetic training data. This card is not evidence.",
+        "sim_source": "Synthetic demo data (not a real image)",
+        "chip_sim": "Synthetic radar chip, detection in the centre",
+        "verify": "How to verify",
+        "verify_steps": ["Download the source image from the Copernicus Data Space Ecosystem by its product ID.",
+                         "Run DarkShip Detector {v} with the parameters below; the detection appears at the same position.",
+                         "Compute SHA-256 of the canonical card JSON (or POST it to /api/verify); it must equal the card hash."],
+        "params": "Parameters", "generated": "Generated", "page": "page",
+        "p_cfar": "Ship detection (CFAR)", "p_match": "AIS matching", "p_identify": "Identification",
         "status": {"matched": "AIS matched", "dark": "Dark vessel: visible on the image, no AIS",
                    "detected": "Ship detected (AIS not checked)"},
         "id": "Detection", "coords": "Position", "time": "Image time (UTC)", "product": "Image",
@@ -37,6 +48,17 @@ TEXT = {
     },
     "uk": {
         "title": "DarkShip Detector — картка доказів",
+        "doc": "Картка доказів", "facts": "Знахідка", "identity": "Дані AIS",
+        "name": "Назва", "reg_len": "Довжина за реєстром", "imo": "IMO", "flag": "Прапор", "offset": "Зсув AIS ↔ радар",
+        "sim_banner": "СИМУЛЯЦІЯ — вигадані навчальні дані. Ця картка не є доказом.",
+        "sim_source": "Вигадані демо-дані (не реальний знімок)",
+        "chip_sim": "Вигаданий фрагмент радарного знімка, знахідка в центрі",
+        "verify": "Як перевірити",
+        "verify_steps": ["Завантажте вихідний знімок з Copernicus Data Space Ecosystem за його ідентифікатором.",
+                         "Запустіть DarkShip Detector {v} з параметрами нижче — знахідка буде в тій самій точці.",
+                         "Обчисліть SHA-256 канонічного JSON картки (або надішліть його на /api/verify) — він має збігтися з хешем картки."],
+        "params": "Параметри", "generated": "Створено", "page": "стор.",
+        "p_cfar": "Виявлення суден (CFAR)", "p_match": "Зіставлення з AIS", "p_identify": "Ідентифікація",
         "status": {"matched": "Збіг з AIS", "dark": "«Темне» судно: є на знімку, AIS мовчить",
                    "detected": "Судно виявлено (AIS не перевірявся)"},
         "id": "Знахідка", "coords": "Координати", "time": "Час знімка (UTC)", "product": "Знімок",
@@ -123,8 +145,44 @@ def _fonts():
         pdfmetrics.registerFont(TTFont("DejaVu-Bold", str(FONT_DIR / "DejaVuSans-Bold.ttf")))
 
 
+def _chip_figure(chip_png: bytes, pixel_m: float | None, size_px: int = 520) -> bytes:
+    """Upscale the chip, add a centre marker and a scale bar."""
+    from PIL import Image as PImage, ImageDraw, ImageFont
+    im = PImage.open(io.BytesIO(chip_png)).convert("L")
+    n = im.width
+    im = im.resize((size_px, size_px), PImage.NEAREST).convert("RGB")
+    d = ImageDraw.Draw(im)
+    c, g, L = size_px // 2, size_px // 14, size_px // 6
+    col = (74, 168, 224)
+    for a, b in (((c, c - g - L), (c, c - g)), ((c, c + g), (c, c + g + L)),
+                 ((c - g - L, c), (c - g, c)), ((c + g, c), (c + g + L, c))):
+        d.line([a, b], fill=col, width=3)
+    if pixel_m:
+        span_m = n * pixel_m
+        bar_m = next(v for v in (2000, 1000, 500, 200, 100, 50) if v <= span_m * 0.4)
+        bar_px = round(bar_m / span_m * size_px)
+        x0, y0 = 18, size_px - 26
+        d.rectangle([x0 - 8, y0 - 22, x0 + bar_px + 8, y0 + 12], fill=(11, 15, 20))
+        d.rectangle([x0, y0, x0 + bar_px, y0 + 5], fill=(228, 233, 239))
+        try:
+            f = ImageFont.truetype(str(FONT_DIR / "DejaVuSans.ttf"), 15)
+        except OSError:
+            f = None
+        label = f"{bar_m // 1000} km" if bar_m >= 1000 else f"{bar_m} m"
+        d.text((x0, y0 - 20), label, fill=(228, 233, 239), font=f)
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def _fmt_time(iso: str | None) -> str:
+    return (iso or "—").replace("T", " ").replace("Z", " UTC")
+
+
 def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] | None = None,
-               lang: str = "en") -> bytes:
+               lang: str = "en", vessels: dict[str, dict] | None = None, pixel_m: float | None = None) -> bytes:
+    from datetime import datetime, timezone
+
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
@@ -134,64 +192,158 @@ def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] 
     _fonts()
     t = TEXT.get(lang, TEXT["en"])
     names = vessel_names or {}
-    base = ParagraphStyle("b", fontName="DejaVu", fontSize=9.5, leading=13)
-    small = ParagraphStyle("s", parent=base, fontSize=8, leading=10.5, textColor=colors.HexColor("#555555"))
-    h1 = ParagraphStyle("h1", parent=base, fontName="DejaVu-Bold", fontSize=15, leading=19, spaceAfter=4)
-    h2 = ParagraphStyle("h2", parent=base, fontName="DejaVu-Bold", fontSize=11, leading=15, spaceBefore=8, spaceAfter=3)
-    grid = TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#BBBBBB")),
-                       ("VALIGN", (0, 0), (-1, -1), "TOP")])
+    vessels = vessels or {}
+    INK, MUTED, LINE, DARKBG = (colors.HexColor(x) for x in ("#111418", "#5f6b78", "#d5dbe1", "#0b0f14"))
+    STATUS = {"dark": "#d93448", "matched": "#1f9d6e", "detected": "#2b86c2", "spoof": "#d08a1c"}
+    scol = colors.HexColor(STATUS.get(card["status"], "#2b86c2"))
+    sc, pos, m = card["scene"], card["position"], card["measurements"]
+    synthetic = sc["id"].startswith("DEMO") or "SYNTHETIC" in (sc.get("product_id") or "")
+
+    base = ParagraphStyle("b", fontName="DejaVu", fontSize=9, leading=12.5, textColor=INK)
+    key = ParagraphStyle("k", parent=base, fontSize=7.5, leading=10, textColor=MUTED)
+    mono = ParagraphStyle("m", parent=base, fontName="Courier", fontSize=8.5, leading=11)
+    small = ParagraphStyle("s", parent=base, fontSize=7.8, leading=10.5, textColor=MUTED)
+    h2 = ParagraphStyle("h2", parent=base, fontName="DejaVu-Bold", fontSize=8, leading=11, textColor=MUTED,
+                        spaceBefore=8, spaceAfter=3)
+    status_st = ParagraphStyle("st", parent=base, fontName="DejaVu-Bold", fontSize=13, leading=17, textColor=scol)
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    def frame(cv, doc):
+        W, H = A4
+        cv.saveState()
+        cv.setFillColor(DARKBG)
+        cv.rect(0, H - 22 * mm, W, 22 * mm, stroke=0, fill=1)
+        cv.setFillColor(colors.white)
+        cv.setFont("DejaVu-Bold", 11)
+        cv.drawString(18 * mm, H - 12 * mm, "DARKSHIP DETECTOR")
+        cv.setFillColor(colors.HexColor("#8a96a3"))
+        cv.setFont("DejaVu", 8.5)
+        cv.drawString(18 * mm, H - 17 * mm, t["doc"].upper() + "  ·  Copernicus Sentinel-1 × AIS")
+        cv.setFillColor(colors.white)
+        cv.setFont("Courier", 9)
+        cv.drawRightString(W - 18 * mm, H - 12 * mm, card["detection_id"])
+        cv.setFillColor(colors.HexColor("#8a96a3"))
+        cv.setFont("DejaVu", 7.5)
+        cv.drawRightString(W - 18 * mm, H - 17 * mm, f"{t['generated']} {generated}")
+        cv.setStrokeColor(LINE)
+        cv.line(18 * mm, 12 * mm, W - 18 * mm, 12 * mm)
+        cv.setFillColor(MUTED)
+        cv.setFont("DejaVu", 7)
+        cv.drawString(18 * mm, 8 * mm, t["attrib"])
+        cv.drawRightString(W - 18 * mm, 8 * mm, f"{t['page']} {doc.page}")
+        if synthetic:
+            cv.setFillColor(colors.Color(0.85, 0.2, 0.28, alpha=0.06))
+            cv.setFont("DejaVu-Bold", 70)
+            cv.translate(W / 2, H / 2)
+            cv.rotate(35)
+            cv.drawCentredString(0, 0, "SIMULATION")
+        cv.restoreState()
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
-                            bottomMargin=16 * mm, title=f"DarkShip Detector — {card['detection_id']}")
-    s = [Paragraph(t["title"], h1), Paragraph(t["status"].get(card["status"], card["status"]), h2)]
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=28 * mm,
+                            bottomMargin=18 * mm, title=f"DarkShip Detector — {card['detection_id']}")
+    W = A4[0] - 36 * mm
+    s = []
+    if synthetic:
+        b = Table([[Paragraph(t["sim_banner"], ParagraphStyle("sb", parent=base, fontName="DejaVu-Bold",
+                                                              textColor=colors.HexColor("#b3263a")))]], colWidths=[W])
+        b.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#d93448")),
+                               ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fdf0f2")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        s += [b, Spacer(1, 8)]
 
-    pos, m, sc = card["position"], card["measurements"], card["scene"]
+    st = Table([["", Paragraph(t["status"].get(card["status"], card["status"]), status_st)]], colWidths=[3, W - 3])
+    st.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), scol), ("LEFTPADDING", (1, 0), (1, 0), 10),
+                            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    s += [st, Spacer(1, 3)]
+    if card["status"] == "dark":
+        s.append(Paragraph(t["note"], small))
+    s.append(Spacer(1, 8))
+
     port = card.get("occupied_port")
-    rows = [
-        [t["id"], card["detection_id"]],
-        [t["coords"], f"{pos['lat']:.5f}° {t['lat']}, {pos['lon']:.5f}° {t['lon']}"],
-        [t["time"], sc.get("acquired_at") or "—"],
-        [t["product"], sc.get("product_id") or sc["id"]],
-        [t["source"], sc.get("source") or "—"],
-        [t["size"], f"≈{m['length_m']:.0f} {t['m']} / ≈{m['width_m']:.0f} {t['m']}"],
-        [t["axis"], f"{m['heading_axis_deg']:.0f}° ({t['deg']})"],
-        [t["port"], PORT_NAMES.get(port, {}).get(lang, port) if port else t["none"]],
+    facts = [
+        (t["coords"], f"{pos['lat']:.5f}° {t['lat']}<br/>{pos['lon']:.5f}° {t['lon']}"),
+        (t["time"], _fmt_time(sc.get("acquired_at"))),
+        (t["size"], f"≈{m['length_m']:.0f} / ≈{m['width_m']:.0f} {t['m']}"),
+        (t["axis"], f"{m['heading_axis_deg']:.0f}°  ({t['deg']})"),
+        (t["port"], PORT_NAMES.get(port, {}).get(lang, port) if port else t["none"]),
+        (t["product"], f"<font name='Courier' size='7.5'>{sc.get('product_id') or sc['id']}</font>"),
+        (t["source"], t["sim_source"] if synthetic else (sc.get("source") or "—")),
     ]
-    if card["ais"].get("mmsi"):
-        mm_ = card["ais"]["mmsi"]
-        rows.append([t["ais"], f"{names.get(mm_, '')} (MMSI {mm_}), {card['ais']['distance_m']:.0f} {t['m']}"])
     if card["sts_neighbors"]:
-        rows.append([t["sts"], ", ".join(f"{names.get(n.get('mmsi'), '') or n['id']} ({n['distance_m']:.0f} {t['m']})"
-                                         for n in card["sts_neighbors"])])
-    tbl = Table([[Paragraph(a, base), Paragraph(str(b), base)] for a, b in rows], colWidths=[58 * mm, 116 * mm])
-    tbl.setStyle(grid)
-    tbl.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F2F2F2"))]))
-    s.append(tbl)
-
+        facts.append((t["sts"], "<br/>".join(f"{names.get(n.get('mmsi'), '') or n['id']} · {n['distance_m']:.0f} {t['m']}"
+                                             for n in card["sts_neighbors"])))
+    ft = Table([[Paragraph(a.upper(), key), Paragraph(str(b), base)] for a, b in facts],
+               colWidths=[34 * mm, W - 64 * mm - 34 * mm - 6 * mm])
+    ft.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                            ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    left = []
     if chip_png:
-        s += [Paragraph(t["chip"], h2), Image(io.BytesIO(chip_png), width=70 * mm, height=70 * mm)]
+        fig = Image(io.BytesIO(_chip_figure(chip_png, pixel_m)), width=64 * mm, height=64 * mm)
+        left = [fig, Spacer(1, 3), Paragraph(t["chip_sim"] if synthetic else t["chip"], small)]
+    top = Table([[left, "", ft]], colWidths=[64 * mm, 6 * mm, W - 70 * mm])
+    top.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                             ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    s.append(top)
+
+    if card["ais"].get("mmsi"):
+        mmsi = card["ais"]["mmsi"]
+        v = vessels.get(mmsi, {})
+        rows = [(t["name"], v.get("name") or names.get(mmsi) or "—"), ("MMSI", mmsi)]
+        if v.get("imo") not in (None, "", "—", "0", 0):
+            rows.append((t["imo"], v["imo"]))
+        if v.get("flag") not in (None, "", "—"):
+            rows.append((t["flag"], v["flag"]))
+        if v.get("length_m"):
+            rows.append((t["reg_len"], f"{v['length_m']:.0f} {t['m']}"))
+        rows.append((t["offset"], f"{card['ais']['distance_m']:.0f} {t['m']}"))
+        s.append(Paragraph(t["identity"].upper(), h2))
+        it = Table([[Paragraph(a.upper(), key), Paragraph(str(b), base)] for a, b in rows], colWidths=[40 * mm, W - 40 * mm])
+        it.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        s.append(it)
 
     if card["candidates"]:
-        s.append(Paragraph(t["cands"], h2))
-        crow = [[Paragraph(x, base) for x in (t["vessel"], t["score"], t["why"])]]
-        for c in card["candidates"]:
-            crow.append([Paragraph(f"{c.get('name') or '—'}<br/>MMSI {c['mmsi']}", base),
-                         Paragraph(f"{c['score']:.2f}", base),
-                         Paragraph("<br/>".join(reason_text(r, lang) for r in c["reasons"]), small)])
-        ct = Table(crow, colWidths=[44 * mm, 18 * mm, 112 * mm], repeatRows=1)
-        ct.setStyle(grid)
-        ct.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F2F2F2"))]))
+        s.append(Paragraph(t["cands"].upper(), h2))
+        hdr = ParagraphStyle("hd", parent=key)
+        crow = [[Paragraph("#", hdr), Paragraph(t["vessel"].upper(), hdr), Paragraph(t["score"].upper(), hdr),
+                 Paragraph(t["why"].upper(), hdr)]]
+        for k, c in enumerate(card["candidates"], 1):
+            crow.append([Paragraph(str(k), base),
+                         Paragraph(f"<b>{c.get('name') or '—'}</b><br/><font name='Courier' size='7.5'>MMSI {c['mmsi']}</font>", base),
+                         Paragraph(f"<font name='Courier'>{c['score']:.2f}</font>", base),
+                         Paragraph("<br/>".join("· " + reason_text(r, lang) for r in c["reasons"]), small)])
+        ct = Table(crow, colWidths=[7 * mm, 42 * mm, 16 * mm, W - 65 * mm], repeatRows=1)
+        ct.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("LINEBELOW", (0, 0), (-1, 0), 0.8, INK),
+                                ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 2),
+                                ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
         s.append(ct)
 
-    s.append(Paragraph(t["repro"], h2))
-    s.append(Paragraph(t["repro_text"].format(v=card["algorithm_version"]), small))
-    s.append(Paragraph(json.dumps(card.get("processing_params"), ensure_ascii=False), small))
-    s.append(Spacer(1, 4))
-    s.append(Paragraph(f"{t['chip_hash']}: {card.get('chip_sha256') or '—'}", small))
-    s.append(Paragraph(f"{t['card_hash']}: {card['evidence_hash']}", small))
-    s.append(Spacer(1, 8))
-    s.append(Paragraph(t["note"], small))
-    s.append(Paragraph(t["attrib"], small))
-    doc.build(s)
+    s.append(Paragraph(t["verify"].upper(), h2))
+    for k, step in enumerate(t["verify_steps"], 1):
+        s.append(Paragraph(f"{k}.  " + step.format(v=card["algorithm_version"]), base))
+    s.append(Spacer(1, 6))
+    hashes = Table([[Paragraph(t["card_hash"].upper(), key), Paragraph(card["evidence_hash"], mono)],
+                    [Paragraph(t["chip_hash"].upper(), key), Paragraph(card.get("chip_sha256") or "—", mono)]],
+                   colWidths=[40 * mm, W - 40 * mm])
+    hashes.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, INK), ("LINEBELOW", (0, 0), (-1, 0), 0.4, LINE),
+                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 5),
+                                ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    s.append(hashes)
+
+    pp = card.get("processing_params") or {}
+    labels = {"cfar": t["p_cfar"], "match": t["p_match"], "identify": t["p_identify"]}
+    prow = []
+    for grp, vals in pp.items():
+        if isinstance(vals, dict):
+            txt = "   ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}" for k, v in vals.items())
+            prow.append([Paragraph(labels.get(grp, grp).upper(), key), Paragraph(txt, ParagraphStyle("pm", parent=mono, fontSize=7, leading=9.5))])
+    if prow:
+        s.append(Paragraph(t["params"].upper(), h2))
+        ptab = Table(prow, colWidths=[40 * mm, W - 40 * mm])
+        ptab.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                  ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        s.append(ptab)
+    doc.build(s, onFirstPage=frame, onLaterPages=frame)
     return buf.getvalue()

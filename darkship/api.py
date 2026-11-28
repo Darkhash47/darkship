@@ -4,6 +4,8 @@ Run:  python -m uvicorn darkship.api:app --reload   (then open http://127.0.0.1:
 """
 from __future__ import annotations
 
+import math
+
 import os
 from pathlib import Path
 
@@ -106,7 +108,17 @@ def detection_pdf(det_id: str, lang: str = "en"):
     d = _detection(det_id)
     chip_path = DATA_DIR / d["chip_path"]
     chip = chip_path.read_bytes() if chip_path.exists() else None
-    pdf = render_pdf(d["evidence"], chip, _vessel_names(), lang if lang in ("en", "uk") else "en")
+    vessels = {r["mmsi"]: r for r in _all("SELECT * FROM vessels")}
+    pixel_m = None
+    sc = _one("SELECT bbox, preview_path FROM scenes WHERE id = ?", d["scene_id"])
+    try:
+        from PIL import Image as PImage
+        with PImage.open(DATA_DIR / sc["preview_path"]) as im:
+            lon0, lat0, lon1, lat1 = sc["bbox"]
+            pixel_m = (lon1 - lon0) * 111_320 * math.cos(math.radians((lat0 + lat1) / 2)) / im.width
+    except Exception:
+        pass
+    pdf = render_pdf(d["evidence"], chip, _vessel_names(), lang if lang in ("en", "uk") else "en", vessels, pixel_m)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="darkship-{det_id}.pdf"'})
 
