@@ -82,8 +82,8 @@ a { color: var(--accent); }
 .leaflet-tooltip-top::before { border-top-color: var(--line2); }
 .basemap-s2 { filter: brightness(.82) saturate(.85); }
 .basemap-esri { filter: brightness(.8) saturate(.8); }
-.radar-overlay { mix-blend-mode: screen; }
-.radar-overlay.radar-light { mix-blend-mode: multiply; }
+.radar-pane { mix-blend-mode: screen; pointer-events: none; }
+.radar-pane.radar-light { mix-blend-mode: normal; }
 
 /* markers */
 .ship-icon { background: none; border: 0; }

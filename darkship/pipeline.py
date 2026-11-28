@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+from scipy import ndimage
 from PIL import Image
 
 from . import __version__, db
@@ -48,16 +49,27 @@ def _png(arr: np.ndarray) -> bytes:
 
 
 def _preview(img: np.ndarray, land_mask: np.ndarray | None = None, max_px: int = 1600) -> np.ndarray:
-    """Greyscale preview; land is made transparent so the base map shows through."""
+    """Preview where open sea is black and ships glow, the same scale on every image.
+
+    Sea brightness drifts across the radar swath (incidence angle, wind), so each pixel is divided by
+    the local sea level around it (~2 km window). The result is shown from +2 dB (black) to +14 dB
+    (white): calm or rough, near or far range, the sea stays black and tiles join without seams.
+    Land and areas with no data are transparent.
+    """
     step = max(1, int(np.ceil(max(img.shape) / max_px)))
     small = img[::step, ::step].astype(np.float64)
-    db_ = 10 * np.log10(np.maximum(small, 1e-6))
-    sea = db_ if land_mask is None else db_[~land_mask[::step, ::step]]
-    lo, hi = np.percentile(sea if sea.size else db_, [65, 99.95])  # dark sea, bright ships
-    grey = (np.clip((db_ - lo) / max(hi - lo, 1e-6), 0, 1) ** 1.4 * 255).astype(np.uint8)
+    water = np.ones(small.shape, bool) if land_mask is None else ~land_mask[::step, ::step]
+    win = max(15, int(round(2000 / (20.0 * step))) | 1)
+    w = water.astype(np.float64)
+    num = ndimage.uniform_filter(np.where(water, small, 0.0), win)
+    den = ndimage.uniform_filter(w, win)
+    fallback = float(np.median(small[water])) if water.any() else float(np.median(small))
+    local = np.where(den > 0.05, num / np.maximum(den, 1e-9), fallback)
+    rel_db = 10 * np.log10(np.maximum(small, 1e-12) / np.maximum(local, 1e-12))
+    grey = (np.clip((rel_db - 2.0) / 12.0, 0, 1) ** 0.8 * 255).astype(np.uint8)
     if land_mask is None:
         return grey
-    alpha = np.where(land_mask[::step, ::step], 0, 255).astype(np.uint8)
+    alpha = np.where(water, 255, 0).astype(np.uint8)
     return np.dstack([grey, grey, grey, alpha])
 
 

@@ -33,6 +33,10 @@ const LABELS = L.tileLayer("https://tiles.maps.eox.at/wmts/1.0.0/overlay_bright_
 });
 let basemap = "s2";
 BASEMAPS.s2.addTo(map);
+// Own pane for the radar so it can blend with the base map (Leaflet's overlay pane is an isolated layer).
+map.createPane("radar");
+map.getPane("radar").style.zIndex = 350;
+map.getPane("radar").classList.add("radar-pane");
 map.attributionControl.setPrefix(false);
 map.attributionControl.addAttribution("Radar: Contains modified Copernicus Sentinel-1 data");
 
@@ -58,8 +62,8 @@ let current = null;            // {type: "det"|"spoof", id}
 const markers = {};
 
 function styleOverlay() {
-  // On satellite imagery the dark sea blends away and only bright ships glow; on a light street map use a normal blend.
-  for (const o of overlays) if (o.getElement()) o.getElement().classList.toggle("radar-light", basemap === "osm");
+  // On satellite imagery the black sea blends away and only bright ships glow; on a light street map invert the blend.
+  map.getPane("radar").classList.toggle("radar-light", basemap === "osm");
 }
 
 function iconSize(d) {
@@ -130,8 +134,7 @@ async function loadScene(key) {
   overlays = scene.tiles.map((tl) => {
     const [x0, y0, x1, y1] = tl.bbox;
     const o = L.imageOverlay(`/api/scenes/${enc(tl.id)}/preview.png`, [[y0, x0], [y1, x1]],
-      { opacity: +$("opacity").value, className: "radar-overlay" }).addTo(map);
-    o.on("load", styleOverlay);
+      { opacity: +$("opacity").value, className: "radar-overlay", pane: "radar" }).addTo(map);
     return o;
   });
   const [lonMin, latMin, lonMax, latMax] = scene.bbox;

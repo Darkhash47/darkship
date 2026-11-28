@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 
 import os
+import threading
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException
@@ -23,14 +24,17 @@ WEB_DIR = ROOT / "web"
 
 app = FastAPI(title="DarkShip Detector", version=__version__)
 con = db.connect(DB_PATH)
+_db_lock = threading.Lock()   # one SQLite connection is shared by request threads
 
 
 def _one(sql: str, *args) -> dict | None:
-    return db.row_to_dict(con.execute(sql, args).fetchone())
+    with _db_lock:
+        return db.row_to_dict(con.execute(sql, args).fetchone())
 
 
 def _all(sql: str, *args) -> list[dict]:
-    return [db.row_to_dict(r) for r in con.execute(sql, args).fetchall()]
+    with _db_lock:
+        return [db.row_to_dict(r) for r in con.execute(sql, args).fetchall()]
 
 
 def _vessel_names() -> dict[str, str]:
