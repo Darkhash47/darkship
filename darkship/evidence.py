@@ -24,6 +24,9 @@ TEXT = {
                          "Run DarkShip Detector {v} with the parameters below; the detection appears at the same position.",
                          "Compute SHA-256 of the canonical card JSON (or POST it to /api/verify); it must equal the card hash."],
         "params": "Parameters", "generated": "Generated", "page": "page",
+        "sanc_row": "Sanctions lists", "sanc_by_mmsi": " (matched by MMSI only — check IMO)",
+        "sanc_labels": {"sanctioned": "Sanctioned", "linked": "Linked to sanctions", "shadow": "Shadow fleet",
+                        "detained": "Detained in port", "watch": "Watchlist", "listed": "Listed"},
         "p_cfar": "Ship detection (CFAR)", "p_match": "AIS matching", "p_identify": "Identification",
         "status": {"matched": "AIS matched", "dark": "Dark vessel: visible on the image, no AIS",
                    "detected": "Ship detected (AIS not checked)"},
@@ -58,6 +61,9 @@ TEXT = {
                          "Запустіть DarkShip Detector {v} з параметрами нижче — знахідка буде в тій самій точці.",
                          "Обчисліть SHA-256 канонічного JSON картки (або надішліть його на /api/verify) — він має збігтися з хешем картки."],
         "params": "Параметри", "generated": "Створено", "page": "стор.",
+        "sanc_row": "Санкційні списки", "sanc_by_mmsi": " (збіг лише за MMSI — перевірте IMO)",
+        "sanc_labels": {"sanctioned": "Під санкціями", "linked": "Пов’язане із санкціями", "shadow": "Тіньовий флот",
+                        "detained": "Затримувалось у порту", "watch": "У списку спостереження", "listed": "У списку"},
         "p_cfar": "Виявлення суден (CFAR)", "p_match": "Зіставлення з AIS", "p_identify": "Ідентифікація",
         "status": {"matched": "Збіг з AIS", "dark": "«Темне» судно: є на знімку, AIS мовчить",
                    "detected": "Судно виявлено (AIS не перевірявся)"},
@@ -179,8 +185,16 @@ def _fmt_time(iso: str | None) -> str:
     return (iso or "—").replace("T", " ").replace("Z", " UTC")
 
 
+def _sanc_text(x: dict, t: dict) -> str:
+    labels = ", ".join(t["sanc_labels"].get(l, l) for l in x["labels"])
+    src = ", ".join(x["sources"]) + (" …" if x["n_sources"] > len(x["sources"]) else "")
+    how = t["sanc_by_mmsi"] if x["match"] == "mmsi" else ""
+    return f"<font color='#C62B3D'><b>⚠ {labels}</b></font> — {src}{how}"
+
+
 def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] | None = None,
-               lang: str = "en", vessels: dict[str, dict] | None = None, pixel_m: float | None = None) -> bytes:
+               lang: str = "en", vessels: dict[str, dict] | None = None, pixel_m: float | None = None,
+               listed: dict[str, dict] | None = None) -> bytes:
     from datetime import datetime, timezone
 
     from reportlab.lib import colors
@@ -191,6 +205,7 @@ def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] 
 
     _fonts()
     t = TEXT.get(lang, TEXT["en"])
+    listed = listed or {}
     names = vessel_names or {}
     vessels = vessels or {}
     INK, MUTED, LINE, DARKBG = (colors.HexColor(x) for x in ("#111418", "#5f6b78", "#d5dbe1", "#0b0f14"))
@@ -298,6 +313,8 @@ def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] 
         if v.get("length_m"):
             rows.append((t["reg_len"], f"{v['length_m']:.0f} {t['m']}"))
         rows.append((t["offset"], f"{card['ais']['distance_m']:.0f} {t['m']}"))
+        if listed.get(mmsi):
+            rows.append((t["sanc_row"], _sanc_text(listed[mmsi], t)))
         s.append(Paragraph(t["identity"].upper(), h2))
         it = Table([[Paragraph(a.upper(), key), Paragraph(str(b), base)] for a, b in rows], colWidths=[40 * mm, W - 40 * mm])
         it.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -311,7 +328,8 @@ def render_pdf(card: dict, chip_png: bytes | None, vessel_names: dict[str, str] 
                  Paragraph(t["why"].upper(), hdr)]]
         for k, c in enumerate(card["candidates"], 1):
             crow.append([Paragraph(str(k), base),
-                         Paragraph(f"<b>{c.get('name') or '—'}</b><br/><font name='Courier' size='7.5'>MMSI {c['mmsi']}</font>", base),
+                         Paragraph(f"<b>{c.get('name') or '—'}</b><br/><font name='Courier' size='7.5'>MMSI {c['mmsi']}</font>"
+                                   + (f"<br/>{_sanc_text(listed[c['mmsi']], t)}" if listed.get(c["mmsi"]) else ""), base),
                          Paragraph(f"<font name='Courier'>{c['score']:.2f}</font>", base),
                          Paragraph("<br/>".join("· " + reason_text(r, lang) for r in c["reasons"]), small)])
         ct = Table(crow, colWidths=[7 * mm, 42 * mm, 16 * mm, W - 65 * mm], repeatRows=1)

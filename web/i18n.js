@@ -6,6 +6,20 @@ const I18N = {
     map_s2: "Satellite · Copernicus Sentinel-2", map_esri: "Satellite · high-res (Esri)", map_osm: "Map · OpenStreetMap",
     map_labels: "Place names", legend: "Legend", footprint: "Sentinel-1 radar",
     det_title: "Ship", status_detected: "AIS not checked", legend_det: "Ship (no AIS data)",
+    sanc_tag: "Sanctions list", sanc_tag_cand: "Listed candidate",
+    sanc_by_mmsi: "matched by MMSI only — check the IMO",
+    sanc_labels: { sanctioned: "Sanctioned", linked: "Linked to sanctions", shadow: "Shadow fleet", detained: "Detained in port", watch: "Watchlist", listed: "Listed" },
+    sanc_vessel_note: "This vessel is on sanctions or shadow-fleet lists (OpenSanctions). A lead to check, not a verdict.",
+    sanc_cand_note: "One of the possible identities is on sanctions or shadow-fleet lists. A lead to check, not a verdict.",
+    ais_layer: "AIS record", ais_recorded: "Recorded AIS", ais_none: "No AIS recorded yet", kn: "kn",
+    photo_none: "No free-licence photo of this ship (Wikimedia Commons, by IMO).", photo_no_imo: "No IMO in AIS — photo search needs it.",
+    photo_src: "Photo", photo_page: "source",
+    ais_history: "AIS history", pill_ais: "AIS record", flag_mid: "Flag (by MMSI)", last_pos: "Last position",
+    last_seen: "Last signal (UTC)", speed_course: "Speed · course", ais_period: "Recorded (UTC)",
+    ais_points: "Positions · distance", nm: "nm", min: "min", radar_seen: "Seen on radar",
+    radar_never: "Not seen on any processed radar image yet.", as_candidate: "Possible identity of a dark ship",
+    ais_gaps: "AIS gaps (over 30 min)", no_gaps: "No gaps: the transponder reported steadily.",
+    gaps_note: "A gap is a period with no AIS signal. It may be poor reception, or the transponder was switched off.",
     tiles: "tiles", naval_tag: "Naval base", ship_n: "Ship",
     naval_note: "Main base of Russia's Black Sea Fleet. Warships are not required to transmit AIS, so silence here is not suspicious by itself.",
     unknown_note: "Identity unknown: no AIS for this image. With AIS loaded, the card shows the vessel's name, IMO and flag, or a shortlist of possible identities.",
@@ -17,7 +31,7 @@ const I18N = {
     stat_ships: "ships", stat_dark: "dark", stat_spoof: "spoofing",
     tab_dark: "Dark", tab_spoof: "Spoofing", tab_matched: "AIS", tab_all: "All",
     legend_ok: "AIS matched", legend_dark: "Dark — no AIS", legend_spoof: "AIS position, nothing on image",
-    legend_sts: "Ships alongside",
+    legend_sts: "Ships alongside", legend_ais: "AIS record (last position, not radar)",
     back: "← Back", dark_title: "Dark vessel",
     status_dark: "On the image, no AIS", status_matched: "AIS matched",
     status_spoof: "AIS reports a vessel here, the image shows none",
@@ -46,6 +60,20 @@ const I18N = {
     map_s2: "Супутник · Copernicus Sentinel-2", map_esri: "Супутник · детальний (Esri)", map_osm: "Карта · OpenStreetMap",
     map_labels: "Назви місць", legend: "Умовні позначення", footprint: "Радар Sentinel-1",
     det_title: "Судно", status_detected: "AIS не перевірявся", legend_det: "Судно (без даних AIS)",
+    sanc_tag: "Санкційний список", sanc_tag_cand: "Кандидат у списку",
+    sanc_by_mmsi: "збіг лише за MMSI — перевірте IMO",
+    sanc_labels: { sanctioned: "Під санкціями", linked: "Пов’язане із санкціями", shadow: "Тіньовий флот", detained: "Затримувалось у порту", watch: "У списку спостереження", listed: "У списку" },
+    sanc_vessel_note: "Це судно є в санкційних списках або списках тіньового флоту (OpenSanctions). Це підстава для перевірки, а не вирок.",
+    sanc_cand_note: "Одне з можливих суден є в санкційних списках або списках тіньового флоту. Це підстава для перевірки, а не вирок.",
+    ais_layer: "Запис AIS", ais_recorded: "Записаний AIS", ais_none: "AIS ще не записано", kn: "вуз.",
+    photo_none: "Вільного фото цього судна немає (Wikimedia Commons, за IMO).", photo_no_imo: "AIS не передав IMO, без нього фото не знайти.",
+    photo_src: "Фото", photo_page: "джерело",
+    ais_history: "Історія AIS", pill_ais: "Запис AIS", flag_mid: "Прапор (за MMSI)", last_pos: "Остання позиція",
+    last_seen: "Останній сигнал (UTC)", speed_course: "Швидкість · курс", ais_period: "Записано (UTC)",
+    ais_points: "Позицій · пройдено", nm: "миль", min: "хв", radar_seen: "Помічене радаром",
+    radar_never: "На оброблених радарних знімках поки не траплялося.", as_candidate: "Можливе ім'я «темного» судна",
+    ais_gaps: "Пропуски AIS (понад 30 хв)", no_gaps: "Пропусків немає: транспондер передавав рівно.",
+    gaps_note: "Пропуск — це час без сигналу AIS. Причина може бути в слабкому прийомі або у вимкненому транспондері.",
     tiles: "фрагм.", naval_tag: "Військова база", ship_n: "Судно",
     naval_note: "Головна база Чорноморського флоту РФ. Військові кораблі не зобов'язані вмикати AIS, тому їхнє «мовчання» тут саме по собі не є ознакою порушення.",
     unknown_note: "Судно не впізнане: для цього знімка немає AIS. З AIS картка показує назву, IMO і прапор або список можливих суден.",
@@ -57,7 +85,7 @@ const I18N = {
     stat_ships: "суден", stat_dark: "«темних»", stat_spoof: "підмін AIS",
     tab_dark: "«Темні»", tab_spoof: "Підміна", tab_matched: "З AIS", tab_all: "Усі",
     legend_ok: "Збіг з AIS", legend_dark: "«Темне» — без AIS", legend_spoof: "Позиція AIS, на знімку порожньо",
-    legend_sts: "Судна борт до борту",
+    legend_sts: "Судна борт до борту", legend_ais: "Запис AIS (остання позиція, не радар)",
     back: "← Назад", dark_title: "«Темне» судно",
     status_dark: "Є на знімку, AIS мовчить", status_matched: "Збіг з AIS",
     status_spoof: "AIS повідомляє тут судно, на знімку порожньо",
@@ -87,9 +115,9 @@ let LANG = "en";
 try { LANG = localStorage.getItem("darkship.lang") || "en"; } catch (e) { /* storage unavailable */ }
 if (!I18N[LANG]) LANG = "en";
 
-function t(key, arg) {
+function t(key, ...args) {
   const v = I18N[LANG][key] ?? I18N.en[key] ?? key;
-  return typeof v === "function" ? v(arg) : v;
+  return typeof v === "function" ? v(...args) : v;
 }
 
 function reasonText(r) {

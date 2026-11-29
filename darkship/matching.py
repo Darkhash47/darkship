@@ -26,6 +26,8 @@ class MatchParams:
     spoof_empty_m: float = 2000.0    # no ship on the image within this radius of the AIS position
     spoof_min_length_m: float = 50.0  # only large ships (small ones may be missed by the detector)
     max_length_ratio: float = 2.5    # max ratio between image length and AIS length
+    min_resolved_m: float = 80.0     # shorter lengths are not resolved at ~20 m pixels (blur, sidelobes)
+    fragment_min_len_m: float = 150.0  # a large ship may show up as several bright parts
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -56,10 +58,10 @@ class MatchResult:
     ais_positions: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
-def _length_ok(det_len: float, ais_len: float | None, max_ratio: float) -> bool:
+def _length_ok(det_len: float, ais_len: float | None, max_ratio: float, floor_m: float = 0.0) -> bool:
     if not ais_len or ais_len <= 0 or det_len <= 0:
         return True
-    return abs(log(det_len / ais_len)) <= log(max_ratio)
+    return abs(log(max(det_len, floor_m) / max(ais_len, floor_m))) <= log(max_ratio)
 
 
 def match(detections: list[Detection], tracks: dict[str, Track], scene_time: datetime,
@@ -78,7 +80,7 @@ def match(detections: list[Detection], tracks: dict[str, Track], scene_time: dat
     for i, d in enumerate(detections):
         for mmsi, (lat, lon) in res.ais_positions.items():
             dist = haversine_m(d.lat, d.lon, lat, lon)
-            if dist <= p.max_dist_m and _length_ok(d.length_m, tracks[mmsi].length_m, p.max_length_ratio):
+            if dist <= p.max_dist_m and _length_ok(d.length_m, tracks[mmsi].length_m, p.max_length_ratio, p.min_resolved_m):
                 pairs.append((dist, i, mmsi))
     pairs.sort()
 
@@ -89,6 +91,23 @@ def match(detections: list[Detection], tracks: dict[str, Track], scene_time: dat
             continue
         used_det[i] = (mmsi, dist)
         used_mmsi.add(mmsi)
+
+    # Parts of one large ship: an unmatched bright spot within that ship's own hull length
+    # of its AIS position belongs to it (moored tankers often break into 2-3 detections).
+    for i, d in enumerate(detections):
+        if i in used_det:
+            continue
+        best = None
+        for mmsi, (lat, lon) in res.ais_positions.items():
+            ln = tracks[mmsi].length_m or 0
+            if ln < p.fragment_min_len_m:
+                continue
+            dist = haversine_m(d.lat, d.lon, lat, lon)
+            if dist <= max(300.0, 0.75 * ln) and (best is None or dist < best[1]):
+                best = (mmsi, dist)
+        if best:
+            used_det[i] = best
+            used_mmsi.add(best[0])
 
     for i, d in enumerate(detections):
         if i in used_det:

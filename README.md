@@ -47,6 +47,7 @@ scripts/
   process_scene.py  process a numpy array or a Sentinel-1 GRD product
   download_s1.py    search/download images from the Copernicus Data Space Ecosystem
   record_ais.py     record the aisstream.io AIS feed to CSV
+  fetch_dma_ais.py  free historical AIS of Danish waters (past passes, full check)
 tests/          pytest
 ```
 
@@ -92,7 +93,7 @@ Without `--ais`, ships are detected but not checked against AIS (blue "Ship" mar
    python scripts/download_s1.py search --bbox 32.9 44.3 33.9 44.9 --days 7
    python scripts/download_s1.py download --id <Id> --out data/raw
    ```
-2. **AIS for the image time.** Record aisstream.io in advance (`scripts/record_ais.py`) or use a provider export. CSV: `mmsi,timestamp,lat,lon,sog,cog,name,length_m,imo,flag`.
+2. **AIS for the image time.** Record aisstream.io in advance (`scripts/record_ais.py`), take a past day of Danish waters from the Danish Maritime Authority archive (`scripts/fetch_dma_ais.py`, areas `skagen`, `oresund`, `storebaelt`), or use a provider export. CSV: `mmsi,timestamp,lat,lon,sog,cog,name,length_m,imo,flag`.
 3. **Process:**
    ```bash
    python -m pip install rasterio
@@ -135,3 +136,10 @@ python -m uvicorn darkship.api:app --reload
 Відкрийте http://127.0.0.1:8000 і перемкніть мову кнопкою **УКР** угорі праворуч. На Windows, якщо `python` не знаходиться, встановіть його (`winget install Python.Python.3.12`) або використовуйте `py`.
 
 Демо-знімок синтетичний (берегова лінія справжня), усі судна вигадані (DEMO-…). Для реальних знімків і AIS — розділ *Real data* вище.
+
+## Sanctions and shadow-fleet check
+
+`py scripts/update_sanctions.py` downloads the OpenSanctions maritime list (sanctioned, shadow-fleet and
+port-detained vessels; CC BY-NC 4.0) into `data/sanctions/`. Vessels with AIS and every possible identity of a
+dark vessel are then checked by IMO (MMSI only as a fallback). A match is marked in the list, the card and the
+evidence PDF as a lead to check, not a verdict. Restart the server after updating.

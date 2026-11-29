@@ -13,6 +13,7 @@ Run:
   python scripts/fetch_s1.py --bbox 32.9 44.3 33.9 44.9 --ais data/ais.csv
   python scripts/fetch_s1.py --area kerch --list               # passes of the last 12 days
   python scripts/fetch_s1.py --area odesa --next               # expected next passes (12-day repeat)
+  Past days with full AIS: Danish areas (skagen, oresund, storebaelt) + scripts/fetch_dma_ais.py
 Large areas are split into tiles of up to 50 km (at 20 m); tiles over land or outside the
 radar swath are skipped. All tiles of one pass show up as one image in the web app.
 Without --ais, ships are detected but not checked against AIS (status "detected").
@@ -54,8 +55,15 @@ AREAS = {   # lon_min lat_min lon_max lat_max
     "odesa": (29.6, 45.6, 31.2, 46.7),
     "bosphorus": (28.6, 40.9, 29.9, 41.6),
     "constanta": (28.4, 43.8, 29.6, 44.5),
+    "varna": (27.8, 42.95, 28.45, 43.35),
+    "burgas": (27.4, 42.3, 28.1, 42.7),
+    "bulgaria": (27.4, 42.3, 28.6, 43.5),   # Burgas + Varna coast, ~6 tiles
     "crimea-west": (32.3, 44.2, 34.0, 45.8),
     "blacksea": (27.3, 40.9, 42.0, 47.3),   # for --next / --list; too big to download whole
+    # Denmark: free historical AIS (scripts/fetch_dma_ais.py), so past passes can be checked in full
+    "skagen": (10.35, 57.55, 11.0, 57.95),     # Skaw anchorage, ship-to-ship transfers
+    "oresund": (12.45, 55.55, 12.95, 56.15),   # Copenhagen – Helsingør strait
+    "storebaelt": (10.75, 55.2, 11.25, 55.85), # Great Belt, Baltic tanker route
 }
 DB_SCALE, DB_OFFSET = 900.0, 50.0   # dB → UINT16: (dB + 50) * 900
 
@@ -329,6 +337,8 @@ def main():
         good = [i for i, q in enumerate(passes[:15]) if q.get("coverage", 1) >= 0.5]
         a.index = good[0] if good else 0
         print(f"Using [{a.index}] — the latest pass covering at least half of the area (choose another with --index).")
+    if not 0 <= a.index < len(passes):
+        sys.exit(f"No pass [{a.index}] — choose a number from the list above (0–{len(passes) - 1}).")
     p = passes[a.index]
 
     tiles = make_tiles(bbox, a.res)
@@ -380,7 +390,7 @@ def process_saved(meta_path: Path, ais_path: str | None = None, tracks: dict | N
         land |= ndimage.binary_dilation(coast, iterations=max(1, int(60 / tf.pixel_size_m())))
         is_water = landmask.is_water
     else:
-        print("Note: outside the built-in Black Sea coastline — no land mask (expect detections on the coast).")
+        print("Note: outside the built-in coastlines (Black Sea, Danish straits) — no land mask (expect detections on the coast).")
 
     if tracks is None:
         tracks = load_csv(ais_path) if ais_path else {}

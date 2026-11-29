@@ -12,3 +12,6 @@ cdse.json
 data/real/
 data/*.npy
 *.local.json
+data/sanctions/
+data/dk_cache/
+data/photos/

@@ -240,8 +240,10 @@ function renderList() {
       d.occupied_port ? `<span class="tag ${naval ? "naval" : "port"}">⚓ ${esc(portName(d.occupied_port))}${naval ? " · " + t("naval_tag") : ""}</span>` : "",
       (d.sts_neighbors || []).length ? `<span class="tag sts">⇄ ${t("alongside")}</span>` : "",
       d.status === "dark" ? `<span class="tag cands">${t("n_cands", d.n_candidates)}</span>` : "",
+      d.sanction ? `<span class="tag sanc">⚠ ${t(d.status === "dark" ? "sanc_tag_cand" : "sanc_tag")}</span>` : "",
     ].join("");
-    return `<div class="item ${d.status}" data-id="${esc(d.id)}" data-kind="det">
+    const thumb = d.status === "matched" && d.imo ? `<span class="thumb" data-imo="${esc(d.imo)}"></span>` : "";
+    return `<div class="item ${d.status}${thumb ? " has-thumb" : ""}" data-id="${esc(d.id)}" data-kind="det">${thumb}
       <div class="row1"><span class="name">${titleFor(d)}</span>
       <span class="len">≈${Math.round(d.length_m)} ${t("m")}</span></div>
       <div class="meta">${coord(d.lat, d.lon)}</div>${tags ? `<div class="tags">${tags}</div>` : ""}</div>`;
@@ -261,10 +263,16 @@ function renderList() {
   for (const el of $("list").querySelectorAll(".item")) {
     el.onclick = () => (el.dataset.kind === "spoof" ? openSpoof : openDetection)(el.dataset.id);
   }
+  for (const th of $("list").querySelectorAll(".thumb[data-imo]")) {
+    shipPhoto(th.dataset.imo).then((ph) => {
+      if (ph) th.innerHTML = `<img src="${esc(ph.src)}" alt="">`; else th.closest(".item").classList.remove("has-thumb"), th.remove();
+    });
+  }
 }
 
 function showList() {
   const prev = current; current = null;
+  aisFocus.clearLayers();
   if (prev && prev.type === "det") renderMap();
   $("card").classList.add("hidden"); $("list").classList.remove("hidden");
 }
@@ -276,18 +284,27 @@ function showCard(html) {
   c.classList.remove("hidden");
   c.scrollTop = 0;
   $("back").onclick = showList;
+  wireAisLinks(c);
 }
 
 function focus(lat, lon) { map.flyTo([lat, lon], Math.max(map.getZoom(), 13), { duration: 0.6 }); }
 
 const kv = (k, v) => `<div>${k}</div><div>${v}</div>`;
 
-function lookupLinks(mmsi, imo, name) {
-  const links = [];
-  if (mmsi) links.push(`<a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${enc(mmsi)}" target="_blank" rel="noopener">MarineTraffic</a>`);
-  const q = imo || name;
-  if (q) links.push(`<a href="https://www.opensanctions.org/search/?q=${enc(q)}" target="_blank" rel="noopener">OpenSanctions</a>`);
-  return links.length ? `<span class="links">${links.join(" · ")}</span>` : "";
+// Vessel details stay inside the app: the button opens our own AIS card.
+function lookupLinks(mmsi) {
+  return mmsi ? `<button class="linkbtn" data-ais="${esc(mmsi)}">${t("ais_history")} →</button>` : "";
+}
+function wireAisLinks(root) {
+  for (const b of root.querySelectorAll("[data-ais]")) b.onclick = (e) => { e.stopPropagation(); openAisVessel(b.dataset.ais); };
+}
+let regionNames = null;
+function countryName(code) {
+  if (!code) return "";
+  try {
+    if (!regionNames || regionNames.lang !== LANG) regionNames = { lang: LANG, dn: new Intl.DisplayNames([LANG === "uk" ? "uk" : "en"], { type: "region" }) };
+    return regionNames.dn.of(code) || code;
+  } catch (e) { return code; }
 }
 
 /* ---------- detail cards ---------- */
@@ -305,7 +322,7 @@ async function openDetection(id, move = true) {
       (v.imo ? kv(t("imo"), esc(v.imo)) : "") + (v.flag ? kv(t("flag"), esc(v.flag)) : "") +
       kv(t("reg_len"), v.length_m ? `${Math.round(v.length_m)} ${t("m")}` : t("none")) +
       kv(t("ais_off"), `${Math.round(d.ais_distance_m)} ${t("m")}`) +
-      kv(t("lookup"), lookupLinks(d.mmsi, v.imo, v.name));
+      kv(t("lookup"), lookupLinks(d.mmsi));
   }
   rows += kv(t("pos"), coord(d.lat, d.lon)) + kv(t("time"), esc(fmtTime(d.scene.acquired_at))) +
     kv(t("length"), `≈${Math.round(d.length_m)} ${t("m")}`) + kv(t("axis"), `${Math.round(d.heading_deg)}°`) +
@@ -313,18 +330,26 @@ async function openDetection(id, move = true) {
   const sts = (d.sts_neighbors || []).map((n) => `${esc(n.vessel_name || shortId(n.id))} · ${n.distance_m} ${t("m")}`).join("<br>");
   if (sts) rows += kv(t("alongside"), sts);
 
+  const sancBox = (x) => !x ? "" : `<div class="sanc-box">
+      <b>⚠ ${x.labels.map((l) => esc(t("sanc_labels")[l] || l)).join(" · ")}</b>
+      <span>${esc(x.sources.join(", "))}${x.n_sources > x.sources.length ? " …" : ""}${x.match === "mmsi" ? " · " + esc(t("sanc_by_mmsi")) : ""}</span>
+      ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">OpenSanctions →</a>` : ""}</div>`;
   const cands = (d.candidates || []).map((c, i) => `
-    <div class="cand">
+    <div class="cand${c.sanction ? " listed" : ""}">
       <div class="head"><span class="rank">${i + 1}</span>
         <span class="nm">${esc(c.name || "—")}<small>MMSI ${esc(c.mmsi)}${c.length_m ? ` · ${Math.round(c.length_m)} ${t("m")}` : ""}</small></span>
         <span class="score">${c.score.toFixed(2)}</span></div>
       <div class="bar"><i style="width:${Math.round(c.score * 100)}%"></i></div>
       ${c.kind === "spoof" ? `<div class="kind">${t("spoof_kind")}</div>` : ""}
       <ul>${c.reasons.map((r) => `<li>${esc(reasonText(r))}</li>`).join("")}</ul>
-      <div class="cand-links">${lookupLinks(c.mmsi, null, c.name)}</div>
+      ${sancBox(c.sanction)}
+      <div class="cand-links">${lookupLinks(c.mmsi)}</div>
     </div>`).join("");
 
+  const anyCandListed = (d.candidates || []).some((c) => c.sanction);
   const notes = [
+    d.sanction ? `<div class="banner sanc">${t("sanc_vessel_note")}</div>${sancBox(d.sanction)}` : "",
+    isDark && anyCandListed ? `<div class="banner sanc">${t("sanc_cand_note")}</div>` : "",
     naval && (isDark || isDet) ? `<div class="banner warn">${t("naval_note")}</div>` : "",
     isDet ? `<div class="banner">${t("unknown_note")}</div>` : "",
   ].join("");
@@ -334,6 +359,7 @@ async function openDetection(id, move = true) {
       <h2>${titleFor({ ...d, vessel_name: d.vessel?.name })}</h2>
       <span class="pill ${d.status}">${isDark ? t("status_dark") : isDet ? t("status_detected") : t("status_matched")}</span>
     </div></div>
+    ${d.status === "matched" ? `<div class="photo" id="photo"><div class="photo-none">…</div></div>` : ""}
     <div class="chipbox"><img src="/api/detections/${enc(id)}/chip.png" alt="${t("chip")}">
       <span class="cross"></span><span class="cap">${t("chip")}</span></div>
     ${notes}
@@ -349,6 +375,7 @@ async function openDetection(id, move = true) {
       </div>
       <div id="verify-res" class="verify"></div>
     </div>`);
+  if (d.status === "matched") fillPhoto($("photo"), d.vessel?.imo);
   $("verify").onclick = async () => {
     const card = await api(`/api/detections/${enc(id)}/evidence.json`);
     const r = await fetch("/api/verify", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -373,9 +400,79 @@ function openSpoof(id, move = true) {
       ${kv(t("reg_len"), s.length_m ? `${Math.round(s.length_m)} ${t("m")}` : t("none"))}
       ${kv(t("claimed"), coord(s.claimed_lat, s.claimed_lon))}
       ${kv(t("nearest"), near)}
-      ${kv(t("lookup"), lookupLinks(s.mmsi, null, s.name))}
+      ${kv(t("lookup"), lookupLinks(s.mmsi))}
     </div>
     <p class="note" style="margin-top:14px">${t("spoof_note")}</p>`);
+}
+
+/* ---------- ship photo: Wikimedia Commons by IMO, fetched and cached by our server ---------- */
+const photoCache = new Map();
+function shipPhoto(imo) {
+  if (!/^\d{7}$/.test(imo || "")) return Promise.resolve(null);
+  if (!photoCache.has(imo)) photoCache.set(imo, api(`/api/photo/${imo}`).catch(() => null));
+  return photoCache.get(imo);
+}
+async function fillPhoto(el, imo) {
+  if (!el) return;
+  const ph = await shipPhoto(imo);
+  if (!document.body.contains(el)) return;
+  if (!ph) { el.innerHTML = `<div class="photo-none">${imo ? t("photo_none") : t("photo_no_imo")}</div>`; return; }
+  el.innerHTML = `<img src="${esc(ph.src)}" alt="${esc(ph.title)}">
+    <div class="photo-cap">${t("photo_src")}: Wikimedia Commons · ${esc(ph.artist || "—")}${ph.license ? " · " + esc(ph.license) : ""}
+    · <a href="${esc(ph.page)}" target="_blank" rel="noopener">${t("photo_page")}</a></div>`;
+}
+
+/* ---------- AIS vessel card (our own data) ---------- */
+const aisFocus = L.layerGroup().addTo(map);
+async function openAisVessel(mmsi) {
+  let v;
+  try { v = await api(`/api/ais/${enc(mmsi)}`); } catch (e) { return; }
+  current = { type: "ais", id: mmsi };
+  aisFocus.clearLayers();
+  if (v.track.length > 1) {
+    L.polyline(v.track, { pane: "ais", color: COLORS.accent, weight: 3, opacity: 0.95 }).addTo(aisFocus);
+    L.circleMarker(v.track[0], { pane: "ais", radius: 4, color: COLORS.accent, fillColor: "#0b0f14", fillOpacity: 1, weight: 2 }).addTo(aisFocus);
+  }
+  if (v.lat != null) {
+    L.circleMarker([v.lat, v.lon], { pane: "ais", radius: 8, color: "#fff", weight: 2, fillColor: v.sanction ? COLORS.dark : COLORS.matched, fillOpacity: 1 }).addTo(aisFocus);
+    if (v.track.length > 1) map.fitBounds(L.latLngBounds(v.track).pad(0.3), { maxZoom: 13 }); else focus(v.lat, v.lon);
+  }
+  const num = (x, d = 1) => (x == null ? "—" : Number(x).toFixed(d));
+  const flag = v.flag ? `${esc(countryName(v.flag))} <span class="note">${esc(v.flag)}</span>` : t("none");
+  let rows = kv("MMSI", esc(v.mmsi)) + (v.imo ? kv(t("imo"), esc(v.imo)) : "") +
+    kv(t("flag_mid"), flag) +
+    kv(t("reg_len"), v.length_m ? `${Math.round(v.length_m)} ${t("m")}` : t("none"));
+  if (v.n) {
+    rows += kv(t("last_pos"), coord(v.lat, v.lon)) + kv(t("last_seen"), esc(fmtTime(v.last))) +
+      kv(t("speed_course"), `${num(v.sog)} ${t("kn")} · ${v.cog == null ? "—" : Math.round(v.cog) + "°"}`) +
+      kv(t("ais_period"), `${esc(fmtTime(v.first))} – ${esc(fmtTime(v.last))}`) +
+      kv(t("ais_points"), `${v.n} · ${num(v.distance_nm)} ${t("nm")} · max ${num(v.max_sog)} ${t("kn")}`);
+  }
+  const gaps = v.gaps.length
+    ? v.gaps.map((g) => `<li>${esc(fmtTime(g.from))} – ${esc(fmtTime(g.to))} · ${g.minutes} ${t("min")} · ${g.km} ${t("km")}</li>`).join("")
+    : "";
+  const seen = v.seen_with_ais.map((s) => `<li><button class="linkbtn" data-det="${esc(s.id)}">${esc(fmtTime(s.acquired_at))} · ${coord(s.lat, s.lon)}</button></li>`).join("");
+  const cand = v.dark_candidate.map((s) => `<li><button class="linkbtn" data-det="${esc(s.id)}">${t("dark_title")} ${esc(shortId(s.id))} · ${esc(fmtTime(s.acquired_at))} · ${s.score.toFixed(2)}</button></li>`).join("");
+  const spoofs = v.spoof_events.map((s) => `<li>${esc(fmtTime(s.acquired_at))} · ${coord(s.claimed_lat, s.claimed_lon)}</li>`).join("");
+  const sanc = v.sanction ? `<div class="banner sanc">${t("sanc_vessel_note")}</div><div class="sanc-box">
+      <b>⚠ ${v.sanction.labels.map((l) => esc(t("sanc_labels")[l] || l)).join(" · ")}</b>
+      <span>${esc(v.sanction.sources.join(", "))}${v.sanction.match === "mmsi" ? " · " + esc(t("sanc_by_mmsi")) : ""}</span></div>` : "";
+  showCard(`
+    <div class="card-head"><div>
+      <h2>${esc(v.name || "MMSI " + v.mmsi)}</h2>
+      <span class="pill matched">${t("pill_ais")}</span>
+    </div></div>
+    <div class="photo" id="photo"><div class="photo-none">…</div></div>
+    ${sanc}
+    <div class="kv">${rows}</div>
+    <h3>${t("radar_seen")}</h3>
+    ${seen ? `<ul class="plain">${seen}</ul>` : `<p class="note">${t("radar_never")}</p>`}
+    ${cand ? `<h3>${t("as_candidate")}</h3><ul class="plain">${cand}</ul>` : ""}
+    ${spoofs ? `<h3>${t("status_spoof")}</h3><ul class="plain">${spoofs}</ul>` : ""}
+    <h3>${t("ais_gaps")}</h3>
+    ${gaps ? `<ul class="plain">${gaps}</ul><p class="note">${t("gaps_note")}</p>` : `<p class="note">${t("no_gaps")}</p>`}`);
+  for (const b of $("card").querySelectorAll("[data-det]")) b.onclick = () => { aisFocus.clearLayers(); openDetection(b.dataset.det); };
+  fillPhoto($("photo"), v.imo);
 }
 
 function relabelScenes() {
@@ -384,6 +481,9 @@ function relabelScenes() {
     if (g) o.textContent = g.name + (g.ids.length > 1 ? ` · ${g.ids.length} ${t("tiles")}` : "");
   }
 }
+
+/* ---------- AIS map pane (selected vessel track) ---------- */
+map.createPane("ais"); map.getPane("ais").style.zIndex = 640;
 
 /* ---------- controls ---------- */
 function setFilter(f) {

@@ -1,7 +1,7 @@
-"""Land mask from Natural Earth 1:10m coastline (Black Sea region, public domain).
+"""Land mask from the Natural Earth 1:10m coastline (public domain), via world-atlas.
 
 Used to ignore land in ship detection and to check that an AIS position is at sea.
-Outside the Black Sea region install `global-land-mask` for worldwide coverage.
+Built-in regions: the Black Sea and the Danish straits (Skagerrak, Kattegat, Øresund, Belts).
 """
 from __future__ import annotations
 
@@ -12,13 +12,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-GEOJSON = Path(__file__).parent / "geodata" / "land_blacksea.geojson"
-COVERAGE = (26.0, 40.0, 42.5, 48.0)  # lon_min, lat_min, lon_max, lat_max
+GEO = Path(__file__).parent / "geodata"
+REGIONS = [  # file, coverage (lon_min, lat_min, lon_max, lat_max)
+    (GEO / "land_blacksea.geojson", (26.0, 40.0, 42.5, 48.0)),
+    (GEO / "land_denmark.geojson", (7.0, 53.8, 16.0, 59.5)),
+]
 
 
-@lru_cache(maxsize=1)
-def _polygons() -> list[list[np.ndarray]]:
-    gj = json.loads(GEOJSON.read_text(encoding="utf-8"))
+@lru_cache(maxsize=None)
+def _region_polygons(path: Path) -> list[list[np.ndarray]]:
+    gj = json.loads(path.read_text(encoding="utf-8"))
     out = []
     for f in gj["features"]:
         for poly in f["geometry"]["coordinates"]:
@@ -26,8 +29,20 @@ def _polygons() -> list[list[np.ndarray]]:
     return out
 
 
+def _inside(cov, lat: float, lon: float) -> bool:
+    return cov[0] <= lon <= cov[2] and cov[1] <= lat <= cov[3]
+
+
+def _polygons(lat: float | None = None, lon: float | None = None) -> list[list[np.ndarray]]:
+    out = []
+    for path, cov in REGIONS:
+        if lat is None or _inside(cov, lat, lon):
+            out += _region_polygons(path)
+    return out
+
+
 def covers(lat: float, lon: float) -> bool:
-    return COVERAGE[0] <= lon <= COVERAGE[2] and COVERAGE[1] <= lat <= COVERAGE[3]
+    return any(_inside(cov, lat, lon) for _, cov in REGIONS)
 
 
 def _in_ring(lon: float, lat: float, ring: np.ndarray) -> bool:
@@ -40,7 +55,7 @@ def _in_ring(lon: float, lat: float, ring: np.ndarray) -> bool:
 
 
 def is_land(lat: float, lon: float) -> bool:
-    for poly in _polygons():
+    for poly in _polygons(lat, lon):
         if _in_ring(lon, lat, poly[0]) and not any(_in_ring(lon, lat, h) for h in poly[1:]):
             return True
     return False
@@ -63,7 +78,8 @@ def rasterize(transform, shape: tuple[int, int], buffer_px: int = 0) -> np.ndarr
             out.append((c + 0.5, r + 0.5))
         return out
 
-    for poly in _polygons():
+    clat, clon = transform.to_latlon(rows / 2, cols / 2) if hasattr(transform, "to_latlon") else (None, None)
+    for poly in _polygons(clat, clon):
         draw.polygon(px(poly[0]), fill=1)
         for hole in poly[1:]:
             draw.polygon(px(hole), fill=0)
